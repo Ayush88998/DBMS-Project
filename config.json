@@ -1,0 +1,25 @@
+{
+    "database": {
+        "host": "localhost",
+        "database": "smart_event_management",
+        "user": "root",
+        "password": "password",
+        "charset": "utf8mb4"
+    },
+    "mail": {
+        "server": "smtp.gmail.com",
+        "port": 587,
+        "username": "your-email@gmail.com",
+        "password": "your-app-password"
+    },
+    "app": {
+        "secret_key": "dev-secret-key-change-in-production",
+        "debug": true,
+        "host": "0.0.0.0",
+        "port": 5000
+    }
+}
+
+
+
+
