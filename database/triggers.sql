@@ -101,15 +101,14 @@ END$$
 DELIMITER ;
 
 -- Create a stored procedure for clash detection
-DELIMITER $$
-
+DELIMITER ;;
 CREATE PROCEDURE CheckEventClash(
-    IN p_venue_id INT,
-    IN p_start_date DATE,
-    IN p_start_time TIME,
-    IN p_end_date DATE,
-    IN p_end_time TIME,
-    IN p_event_id INT DEFAULT NULL
+    IN venue_id INT,
+    IN start_date DATE,
+    IN start_time TIME,
+    IN end_date DATE,
+    IN end_time TIME,
+    IN event_id INT DEFAULT NULL
 )
 BEGIN
     DECLARE clash_count INT DEFAULT 0;
@@ -129,8 +128,7 @@ BEGIN
     );
     
     SELECT clash_count as has_clash;
-END$$
-
+END;;
 DELIMITER ;
 
 -- Create a view for event statistics

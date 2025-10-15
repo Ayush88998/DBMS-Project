@@ -2,7 +2,7 @@
 Smart Event Management System - Simple Demo
 """
 
-from flask import Flask, jsonify, send_from_directory
+from flask import Flask, jsonify, send_from_directory, request
 from flask_cors import CORS
 import json
 from datetime import datetime
@@ -70,6 +70,12 @@ SAMPLE_STUDENTS = [
     }
 ]
 
+# In-memory registrations (mutable for demo)
+REGISTRATIONS = [
+    {"registration_id": 1, "student_id": 1, "event_id": 1, "status": "registered", "registration_date": "2024-11-10"},
+    {"registration_id": 2, "student_id": 2, "event_id": 1, "status": "registered", "registration_date": "2024-11-10"}
+]
+
 # Serve main page
 @app.route('/')
 def index():
@@ -89,6 +95,13 @@ def static_files(filename):
 def get_events():
     return jsonify(SAMPLE_EVENTS)
 
+@app.route('/api/events/<int:event_id>')
+def get_event(event_id: int):
+    matching = next((e for e in SAMPLE_EVENTS if e["event_id"] == event_id), None)
+    if not matching:
+        return jsonify({"error": "Event not found"}), 404
+    return jsonify(matching)
+
 @app.route('/api/students')
 def get_students():
     return jsonify(SAMPLE_STUDENTS)
@@ -103,10 +116,56 @@ def get_venues():
 
 @app.route('/api/registrations')
 def get_registrations():
-    return jsonify([
-        {"registration_id": 1, "student_id": 1, "event_id": 1, "status": "registered"},
-        {"registration_id": 2, "student_id": 2, "event_id": 1, "status": "registered"}
-    ])
+    return jsonify(REGISTRATIONS)
+
+@app.route('/api/registrations', methods=['POST'])
+def create_registration():
+    data = request.get_json(silent=True) or {}
+    student_id = data.get("student_id")
+    event_id = data.get("event_id")
+
+    if not student_id or not event_id:
+        return jsonify({"error": "Student ID and Event ID are required"}), 400
+
+    # Validate student
+    student = next((s for s in SAMPLE_STUDENTS if s["student_id"] == student_id), None)
+    if not student:
+        return jsonify({"error": "Student not found"}), 404
+
+    # Validate event
+    event = next((e for e in SAMPLE_EVENTS if e["event_id"] == event_id), None)
+    if not event:
+        return jsonify({"error": "Event not found"}), 404
+
+    # Duplicate check
+    existing = next((r for r in REGISTRATIONS if r["student_id"] == student_id and r["event_id"] == event_id and r["status"] == "registered"), None)
+    if existing:
+        return jsonify({"error": "Student already registered for this event"}), 400
+
+    # Capacity check if provided
+    if event.get("max_participants"):
+        current_count = sum(1 for r in REGISTRATIONS if r["event_id"] == event_id and r["status"] == "registered")
+        if current_count >= int(event["max_participants"]):
+            return jsonify({"error": "Event is at maximum capacity"}), 400
+
+    new_id = (max((r["registration_id"] for r in REGISTRATIONS), default=0) + 1)
+    registration = {
+        "registration_id": new_id,
+        "student_id": student_id,
+        "event_id": event_id,
+        "status": "registered",
+        "registration_date": datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+    }
+    REGISTRATIONS.append(registration)
+    return jsonify({"message": "Registration successful", "registration_id": new_id}), 201
+
+@app.route('/api/registrations/<int:registration_id>', methods=['DELETE'])
+def cancel_registration(registration_id: int):
+    registration = next((r for r in REGISTRATIONS if r["registration_id"] == registration_id), None)
+    if not registration:
+        return jsonify({"error": "Registration not found"}), 404
+    registration["status"] = "cancelled"
+    return jsonify({"message": "Registration cancelled successfully"}), 200
 
 @app.route('/api/notifications/1')
 def get_notifications():

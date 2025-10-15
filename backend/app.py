@@ -3,7 +3,7 @@ Smart Event Management System - Flask Backend
 Main application file with all API endpoints
 """
 
-from flask import Flask, request, jsonify, render_template
+from flask import Flask, request, jsonify, render_template, session, redirect, url_for
 from flask_cors import CORS
 from flask_mail import Mail, Message
 import mysql.connector
@@ -21,7 +21,7 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 app = Flask(__name__)
-CORS(app)
+CORS(app, origins=["http://localhost:3000"], supports_credentials=True)
 
 # Configuration
 app.config['SECRET_KEY'] = 'your-secret-key-here'
@@ -34,13 +34,11 @@ app.config['MAIL_PASSWORD'] = os.environ.get('MAIL_PASSWORD', 'your-app-password
 mail = Mail(app)
 
 # Database configuration
-DB_CONFIG = {
-    'host': 'localhost',
-    'database': 'smart_event_management',
-    'user': 'root',
-    'password': 'your-password',
-    'charset': 'utf8mb4'
-}
+# Load config.json
+with open(os.path.join(os.path.dirname(__file__), '..', 'config.json')) as f:
+    config = json.load(f)
+
+DB_CONFIG = config['database']
 
 def get_db_connection():
     """Create database connection"""
@@ -50,6 +48,69 @@ def get_db_connection():
     except Error as e:
         logger.error(f"Error connecting to MySQL: {e}")
         return None
+
+# -------------------------------
+# Auth (email-only demo login)
+# -------------------------------
+@app.route('/api/auth/login', methods=['POST'])
+def auth_login():
+    """Role-based login.
+    Payload: { role: 'student'|'organizer'|'admin', idOrEmail, password }
+    - student: idOrEmail can be student_id or email; password = student_id (as string), verified against SHA2 in DB
+    - organizer: login via email, password checked against SHA2('organ') stored
+    - admin: idOrEmail == 'root' and password == 'root'
+    """
+    data = request.get_json(silent=True) or {}
+    role = data.get('role', 'student')
+    credential = data.get('idOrEmail')
+    password = data.get('password')
+
+    if role == 'admin':
+        if credential == 'root' and password == 'root':
+            return jsonify({'admin': {'id': 'root', 'name': 'Administrator'}})
+        return jsonify({'error': 'Invalid admin credentials'}), 401
+
+    connection = get_db_connection()
+    if not connection:
+        return jsonify({'error': 'Database connection failed'}), 500
+    try:
+        cursor = connection.cursor(dictionary=True)
+        if role == 'student':
+            # Accept student_id or email
+            if credential is None or password is None:
+                return jsonify({'error': 'idOrEmail and password required'}), 400
+            # Lookup by numeric id
+            if str(credential).isdigit():
+                cursor.execute("SELECT student_id, student_name, email, department, year_of_study FROM Students WHERE student_id=%s AND password_hash=SHA2(%s,256)", (int(credential), str(password)))
+            else:
+                # lookup by email; password must equal student_id string
+                cursor.execute("SELECT student_id, student_name, email, department, year_of_study FROM Students WHERE email=%s AND password_hash=SHA2(CAST(student_id AS CHAR),256)", (credential,))
+            student = cursor.fetchone()
+            if not student:
+                return jsonify({'error': 'Invalid student credentials'}), 401
+            return jsonify({'student': student})
+        elif role == 'organizer':
+            if credential is None or password is None:
+                return jsonify({'error': 'idOrEmail and password required'}), 400
+            cursor.execute("SELECT organizer_id, organizer_name, email FROM Organizers WHERE email=%s AND password_hash=SHA2(%s,256)", (credential, password))
+            org = cursor.fetchone()
+            if not org:
+                return jsonify({'error': 'Invalid organizer credentials'}), 401
+            return jsonify({'organizer': org})
+        else:
+            return jsonify({'error': 'Unsupported role'}), 400
+    except Error as e:
+        return jsonify({'error': str(e)}), 500
+    finally:
+        if connection.is_connected():
+            cursor.close()
+            connection.close()
+
+@app.route('/api/auth/logout', methods=['POST'])
+def auth_logout():
+    """Logout user and clear session"""
+    session.clear()
+    return jsonify({'message': 'Logged out'}), 200
 
 def send_notification_email(recipient_email, subject, message):
     """Send email notification"""
@@ -542,6 +603,16 @@ def check_event_clash():
         if connection.is_connected():
             cursor.close()
             connection.close()
+
+@app.after_request
+def set_csp(response):
+    response.headers['Content-Security-Policy'] = (
+        "default-src 'self'; "
+        "connect-src 'self' http://localhost:5000 https://cdn.jsdelivr.net; "
+        "script-src 'self' https://cdn.jsdelivr.net; "
+        "style-src 'self' https://cdn.jsdelivr.net;"
+    )
+    return response
 
 if __name__ == '__main__':
     app.run(debug=True, host='0.0.0.0', port=5000)

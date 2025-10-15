@@ -4,12 +4,7 @@
  */
 
 // Global variables
-let currentUser = {
-    id: 1,
-    name: 'John Doe',
-    email: 'john.doe@university.edu',
-    department: 'Computer Science'
-};
+let currentUser = null;
 
 let events = [];
 let registrations = [];
@@ -44,6 +39,14 @@ function initializeApp() {
     var tooltipList = tooltipTriggerList.map(function (tooltipTriggerEl) {
         return new bootstrap.Tooltip(tooltipTriggerEl);
     });
+    // Restore session
+    const saved = localStorage.getItem('currentUser');
+    if (saved) {
+        currentUser = JSON.parse(saved);
+        updateAuthUI(true);
+    } else {
+        updateAuthUI(false);
+    }
 }
 
 /**
@@ -72,6 +75,27 @@ function setupEventListeners() {
     filterButtons.forEach(button => {
         button.addEventListener('change', filterEvents);
     });
+
+    // Auth
+    const loginBtn = document.getElementById('loginBtn');
+    const logoutBtn = document.getElementById('logoutBtn');
+    if (loginBtn) loginBtn.addEventListener('click', login);
+    if (logoutBtn) logoutBtn.addEventListener('click', logout);
+
+    const roleSelect = document.getElementById('roleSelect');
+    if (roleSelect) {
+        roleSelect.value = localStorage.getItem('role') || 'student';
+        roleSelect.addEventListener('change', () => setRole(roleSelect.value));
+        setRole(roleSelect.value, true);
+    }
+
+    document.getElementById('logoutBtn')?.addEventListener('click', function() {
+        fetch('/api/auth/logout', { method: 'POST' })
+          .then(res => res.json())
+          .then(() => {
+            window.location.href = 'login.html'; // Use 'login.html' for your login page
+          });
+      });
 }
 
 /**
@@ -168,7 +192,7 @@ function updateDashboardStats(events, registrations, notifications) {
     document.getElementById('total-events').textContent = events.length;
     
     // My registrations
-    const myRegistrations = registrations.filter(reg => reg.student_id === currentUser.id);
+    const myRegistrations = currentUser ? registrations.filter(reg => reg.student_id === currentUser.student_id) : [];
     document.getElementById('my-registrations').textContent = myRegistrations.length;
     
     // Upcoming events
@@ -323,7 +347,7 @@ async function loadRegistrations() {
         registrations = data;
         
         // Filter registrations for current user
-        const myRegistrations = data.filter(reg => reg.student_id === currentUser.id);
+        const myRegistrations = currentUser ? data.filter(reg => reg.student_id === currentUser.student_id) : [];
         displayRegistrations(myRegistrations);
         
     } catch (error) {
@@ -483,13 +507,17 @@ async function showEventDetails(eventId) {
  */
 async function registerForEvent(eventId) {
     try {
+        if (!currentUser) {
+            showAlert('Please login first (enter email top-right).', 'warning');
+            return;
+        }
         const response = await fetch(`${API_BASE_URL}/registrations`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
             },
             body: JSON.stringify({
-                student_id: currentUser.id,
+                student_id: currentUser.student_id,
                 event_id: eventId
             })
         });
@@ -583,8 +611,8 @@ function filterEvents() {
             });
             break;
         case 'my-events-filter':
-            const myEventIds = registrations
-                .filter(reg => reg.student_id === currentUser.id)
+    const myEventIds = registrations
+                .filter(reg => currentUser && reg.student_id === currentUser.student_id)
                 .map(reg => reg.event_id);
             filteredEvents = filteredEvents.filter(event => myEventIds.includes(event.event_id));
             break;
@@ -656,6 +684,150 @@ function showLoading(show) {
     const spinner = document.getElementById('loading-spinner');
     if (spinner) {
         spinner.style.display = show ? 'block' : 'none';
+    }
+}
+
+// -----------------
+// Auth helpers
+// -----------------
+async function login() {
+    const emailInput = document.getElementById('loginEmail');
+    const idOrEmail = (emailInput?.value || '').trim();
+    const role = localStorage.getItem('role') || 'student';
+    const password = idOrEmail; // per requirement: student password == student_id; organizer/admin as specified
+    if (!idOrEmail) {
+        showAlert('Enter student id/email (or organizer/admin email/id).', 'warning');
+        return;
+    }
+    try {
+        const res = await fetch(`${API_BASE_URL}/auth/login`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ role, idOrEmail, password })
+        });
+        const json = await res.json();
+        if (!res.ok) {
+            showAlert(json.error || 'Login failed', 'danger');
+            return;
+        }
+        if (json.student) {
+            currentUser = json.student;
+        } else if (json.organizer) {
+            currentUser = json.organizer;
+        } else if (json.admin) {
+            currentUser = json.admin;
+        }
+        localStorage.setItem('currentUser', JSON.stringify(currentUser));
+        updateAuthUI(true);
+        showAlert('Logged in', 'success');
+        // refresh data scoped to user
+        loadDashboardData();
+        loadRegistrations();
+        loadNotifications();
+    } catch (e) {
+        console.error('Login error', e);
+        showAlert('Login error', 'danger');
+    }
+}
+
+function logout() {
+    currentUser = null;
+    localStorage.removeItem('currentUser');
+    updateAuthUI(false);
+    showAlert('Logged out', 'info');
+    loadDashboardData();
+    loadRegistrations();
+    loadNotifications();
+}
+
+function updateAuthUI(isLoggedIn) {
+    const emailInput = document.getElementById('loginEmail');
+    const loginBtn = document.getElementById('loginBtn');
+    const logoutBtn = document.getElementById('logoutBtn');
+    const nameSpan = document.getElementById('loggedInName');
+    if (isLoggedIn) {
+        if (emailInput) emailInput.classList.add('d-none');
+        if (loginBtn) loginBtn.classList.add('d-none');
+        if (logoutBtn) logoutBtn.classList.remove('d-none');
+        if (nameSpan) {
+            nameSpan.textContent = currentUser?.student_name || '';
+            nameSpan.classList.remove('d-none');
+        }
+        toggleOrganizerUI();
+    } else {
+        if (emailInput) {
+            emailInput.classList.remove('d-none');
+            emailInput.value = '';
+        }
+        if (loginBtn) loginBtn.classList.remove('d-none');
+        if (logoutBtn) logoutBtn.classList.add('d-none');
+        if (nameSpan) nameSpan.classList.add('d-none');
+        toggleOrganizerUI();
+    }
+}
+
+function setRole(role, initial=false) {
+    localStorage.setItem('role', role);
+    toggleOrganizerUI();
+    if (!initial) {
+        showAlert(`Switched role to ${role}`, 'info');
+    }
+}
+
+function toggleOrganizerUI() {
+    const role = localStorage.getItem('role') || 'student';
+    const createBtn = document.getElementById('organizerCreateBtn');
+    if (createBtn) {
+        if (role === 'organizer' && currentUser) {
+            createBtn.classList.remove('d-none');
+        } else {
+            createBtn.classList.add('d-none');
+        }
+    }
+}
+
+async function submitCreateEvent() {
+    const role = localStorage.getItem('role') || 'student';
+    if (role !== 'organizer') {
+        showAlert('You must switch role to Organizer and login.', 'warning');
+        return;
+    }
+    if (!currentUser) {
+        showAlert('Please login first (enter email).', 'warning');
+        return;
+    }
+    const payload = {
+        event_name: document.getElementById('eventTitle').value,
+        event_type: document.getElementById('eventType').value,
+        description: document.getElementById('eventDescription').value,
+        start_date: document.getElementById('startDate').value,
+        start_time: document.getElementById('startTime').value,
+        end_date: document.getElementById('endDate').value,
+        end_time: document.getElementById('endTime').value,
+        venue_id: document.getElementById('venue').value || null,
+        organizer_id: currentUser.student_id,
+        max_participants: document.getElementById('maxParticipants').value || null,
+        status: 'draft'
+    };
+    try {
+        const res = await fetch(`${API_BASE_URL}/events`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        const json = await res.json();
+        if (!res.ok) {
+            showAlert(json.error || 'Failed to create event', 'danger');
+            return;
+        }
+        showAlert('Event created (draft). Awaiting admin review.', 'success');
+        const modal = bootstrap.Modal.getInstance(document.getElementById('createEventModal'));
+        modal?.hide();
+        loadEvents();
+        loadDashboardData();
+    } catch (e) {
+        console.error(e);
+        showAlert('Error creating event', 'danger');
     }
 }
 

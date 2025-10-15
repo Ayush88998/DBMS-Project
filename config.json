@@ -3,7 +3,7 @@
         "host": "localhost",
         "database": "smart_event_management",
         "user": "root",
-        "password": "password",
+        "password": "root",
         "charset": "utf8mb4"
     },
     "mail": {
