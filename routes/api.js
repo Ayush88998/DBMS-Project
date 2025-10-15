@@ -7,7 +7,7 @@ const router = express.Router();
 const { db } = require('../config/database');
 
 // Sample data (fallback when database is not available)
-const SAMPLE_EVENTS = [
+let SAMPLE_EVENTS = [
   {
     event_id: 1,
     event_name: "AI Workshop 2024",
@@ -64,6 +64,18 @@ const SAMPLE_STUDENTS = [
     department: "Information Technology",
     year_of_study: 2022
   }
+];
+
+// In-memory registrations store (fallback)
+let SAMPLE_REGISTRATIONS = [
+  // { registration_id: 1, student_id: 1, event_id: 1, status: 'registered', notes: '' }
+];
+
+// In-memory venues store (fallback)
+const SAMPLE_VENUES = [
+  { venue_id: 1, venue_name: "Main Auditorium", capacity: 500 },
+  { venue_id: 2, venue_name: "Seminar Hall 1", capacity: 100 },
+  { venue_id: 3, venue_name: "Computer Lab 1", capacity: 50 }
 ];
 
 // Events API
@@ -136,7 +148,40 @@ router.post('/events', async (req, res) => {
     });
   } catch (error) {
     console.error('Error creating event:', error);
-    res.status(500).json({ error: 'Failed to create event' });
+    // Fallback: create in-memory event
+    try {
+      const {
+        event_name, description, event_type, start_date, start_time,
+        end_date, end_time, venue_id, organizer_id, max_participants,
+        registration_deadline, status
+      } = req.body || {};
+      if (!event_name || !event_type || !start_date || !start_time) {
+        return res.status(400).json({ error: 'Missing required fields' });
+      }
+      const newId = (SAMPLE_EVENTS.reduce((m, e) => Math.max(m, e.event_id), 0) || 0) + 1;
+      const venue = SAMPLE_VENUES.find(v => String(v.venue_id) === String(venue_id));
+      const newEvent = {
+        event_id: newId,
+        event_name,
+        description: description || '',
+        event_type,
+        start_date,
+        start_time,
+        end_date: end_date || start_date,
+        end_time: end_time || start_time,
+        venue_id: venue_id ? Number(venue_id) : null,
+        venue_name: venue ? venue.venue_name : undefined,
+        max_participants: max_participants ? Number(max_participants) : null,
+        registration_deadline: registration_deadline || null,
+        organizer_id: organizer_id ? Number(organizer_id) : null,
+        status: status || 'draft'
+      };
+      SAMPLE_EVENTS = [...SAMPLE_EVENTS, newEvent];
+      return res.status(201).json({ message: 'Event created successfully', event_id: newId });
+    } catch (fallbackErr) {
+      console.error('Fallback event creation failed:', fallbackErr);
+      return res.status(500).json({ error: 'Failed to create event' });
+    }
   }
 });
 
@@ -183,11 +228,7 @@ router.get('/venues', async (req, res) => {
     console.log('Database not available, using sample data');
   }
   
-  res.json([
-    { venue_id: 1, venue_name: "Main Auditorium", capacity: 500 },
-    { venue_id: 2, venue_name: "Seminar Hall 1", capacity: 100 },
-    { venue_id: 3, venue_name: "Computer Lab 1", capacity: 50 }
-  ]);
+  res.json(SAMPLE_VENUES);
 });
 
 // Registrations API
@@ -208,10 +249,12 @@ router.get('/registrations', async (req, res) => {
     console.log('Database not available, using sample data');
   }
   
-  res.json([
-    { registration_id: 1, student_id: 1, event_id: 1, status: "registered" },
-    { registration_id: 2, student_id: 2, event_id: 1, status: "registered" }
-  ]);
+  // Fallback to in-memory registrations, include event_name for UI
+  const enriched = SAMPLE_REGISTRATIONS.map(r => {
+    const ev = SAMPLE_EVENTS.find(e => String(e.event_id) === String(r.event_id));
+    return { ...r, event_name: ev ? ev.event_name : undefined };
+  });
+  res.json(enriched);
 });
 
 router.post('/registrations', async (req, res) => {
@@ -244,7 +287,56 @@ router.post('/registrations', async (req, res) => {
     });
   } catch (error) {
     console.error('Error creating registration:', error);
-    res.status(500).json({ error: 'Failed to create registration' });
+    // Fallback: create in-memory registration with simple checks
+    try {
+      const { student_id, event_id } = req.body || {};
+      if (!student_id || !event_id) {
+        return res.status(400).json({ error: 'Student ID and Event ID are required' });
+      }
+      // Prevent duplicates
+      const dup = SAMPLE_REGISTRATIONS.find(r => String(r.student_id) === String(student_id) && String(r.event_id) === String(event_id));
+      if (dup) {
+        return res.status(400).json({ error: 'Student already registered for this event' });
+      }
+      // Capacity check if available
+      const event = SAMPLE_EVENTS.find(e => String(e.event_id) === String(event_id));
+      if (event && event.max_participants) {
+        const count = SAMPLE_REGISTRATIONS.filter(r => String(r.event_id) === String(event_id) && r.status === 'registered').length;
+        if (count >= Number(event.max_participants)) {
+          return res.status(400).json({ error: 'Event is at maximum capacity' });
+        }
+      }
+      const newId = (SAMPLE_REGISTRATIONS.reduce((m, r) => Math.max(m, r.registration_id || 0), 0) || 0) + 1;
+      const nowIso = new Date().toISOString().slice(0, 19).replace('T', ' ');
+      const reg = { registration_id: newId, student_id: Number(student_id), event_id: Number(event_id), status: 'registered', notes: '', registration_date: nowIso };
+      SAMPLE_REGISTRATIONS = [...SAMPLE_REGISTRATIONS, reg];
+      return res.status(201).json({ message: 'Registration successful', registration_id: newId });
+    } catch (fallbackErr) {
+      console.error('Fallback registration failed:', fallbackErr);
+      return res.status(500).json({ error: 'Failed to create registration' });
+    }
+  }
+});
+
+// Cancel registration
+router.delete('/registrations/:id', async (req, res) => {
+  const { id } = req.params;
+  try {
+    const updated = await db.execute(
+      'UPDATE Registrations SET status = ? WHERE registration_id = ?',
+      ['cancelled', id]
+    );
+    // Some DB wrappers return affectedRows, others return nothing; respond OK regardless if no error thrown
+    return res.status(200).json({ message: 'Registration cancelled successfully' });
+  } catch (error) {
+    console.error('Error cancelling registration (DB). Falling back to memory:', error);
+    // In-memory fallback
+    const idx = SAMPLE_REGISTRATIONS.findIndex(r => String(r.registration_id) === String(id));
+    if (idx === -1) {
+      return res.status(404).json({ error: 'Registration not found' });
+    }
+    SAMPLE_REGISTRATIONS[idx] = { ...SAMPLE_REGISTRATIONS[idx], status: 'cancelled' };
+    return res.status(200).json({ message: 'Registration cancelled successfully' });
   }
 });
 

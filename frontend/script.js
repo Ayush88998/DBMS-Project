@@ -11,8 +11,8 @@ let registrations = [];
 let notifications = [];
 let venues = [];
 
-// API Base URL
-const API_BASE_URL = 'http://localhost:5000/api';
+// API Base URL (same-origin to avoid CORS issues)
+const API_BASE_URL = `${window.location.origin}/api`;
 
 // Initialize the application
 document.addEventListener('DOMContentLoaded', function() {
@@ -85,7 +85,15 @@ function setupEventListeners() {
     const roleSelect = document.getElementById('roleSelect');
     if (roleSelect) {
         roleSelect.value = localStorage.getItem('role') || 'student';
-        roleSelect.addEventListener('change', () => setRole(roleSelect.value));
+        roleSelect.addEventListener('change', () => {
+            if (currentUser) {
+                // Prevent switching role while logged in
+                roleSelect.value = localStorage.getItem('role') || 'student';
+                showAlert('Logout to switch role.', 'warning');
+                return;
+            }
+            setRole(roleSelect.value);
+        });
         setRole(roleSelect.value, true);
     }
 
@@ -165,10 +173,14 @@ async function loadDashboardData() {
         const registrationsData = await registrationsResponse.json();
         registrations = registrationsData;
         
-        // Load notifications
-        const notificationsResponse = await fetch(`${API_BASE_URL}/notifications/${currentUser.id}`);
-        const notificationsData = await notificationsResponse.json();
-        notifications = notificationsData;
+        // Load notifications (only if logged in)
+        let notificationsData = [];
+        if (currentUser && (currentUser.student_id || currentUser.organizer_id || currentUser.id)) {
+            const userId = currentUser.student_id || currentUser.organizer_id || currentUser.id;
+            const notificationsResponse = await fetch(`${API_BASE_URL}/notifications/${userId}`);
+            notificationsData = await notificationsResponse.json();
+            notifications = notificationsData;
+        }
         
         // Update dashboard stats
         updateDashboardStats(eventsData, registrationsData, notificationsData);
@@ -191,8 +203,8 @@ function updateDashboardStats(events, registrations, notifications) {
     // Total events
     document.getElementById('total-events').textContent = events.length;
     
-    // My registrations
-    const myRegistrations = currentUser ? registrations.filter(reg => reg.student_id === currentUser.student_id) : [];
+    // My registrations (coerce IDs to strings for reliable matching)
+    const myRegistrations = currentUser ? registrations.filter(reg => String(reg.student_id) === String(currentUser.student_id)) : [];
     document.getElementById('my-registrations').textContent = myRegistrations.length;
     
     // Upcoming events
@@ -329,6 +341,12 @@ async function loadVenues() {
             venueFilter.innerHTML = '<option value="">All Venues</option>' +
                 data.map(venue => `<option value="${venue.venue_id}">${venue.venue_name}</option>`).join('');
         }
+        // Populate create-event modal select
+        const createVenueSelect = document.getElementById('venue');
+        if (createVenueSelect) {
+            createVenueSelect.innerHTML = '<option value="">Select a venue</option>' +
+                data.map(venue => `<option value="${venue.venue_id}">${venue.venue_name}</option>`).join('');
+        }
         
     } catch (error) {
         console.error('Error loading venues:', error);
@@ -346,8 +364,8 @@ async function loadRegistrations() {
         const data = await response.json();
         registrations = data;
         
-        // Filter registrations for current user
-        const myRegistrations = currentUser ? data.filter(reg => reg.student_id === currentUser.student_id) : [];
+        // Filter registrations for current user (coerce IDs to strings)
+        const myRegistrations = currentUser ? data.filter(reg => String(reg.student_id) === String(currentUser.student_id)) : [];
         displayRegistrations(myRegistrations);
         
     } catch (error) {
@@ -403,7 +421,12 @@ async function loadNotifications() {
     try {
         showLoading(true);
         
-        const response = await fetch(`${API_BASE_URL}/notifications/${currentUser.id}`);
+        if (!currentUser || !(currentUser.student_id || currentUser.organizer_id || currentUser.id)) {
+            displayNotifications([]);
+            return;
+        }
+        const userId = currentUser.student_id || currentUser.organizer_id || currentUser.id;
+        const response = await fetch(`${API_BASE_URL}/notifications/${userId}`);
         const data = await response.json();
         notifications = data;
         
@@ -745,6 +768,7 @@ function updateAuthUI(isLoggedIn) {
     const loginBtn = document.getElementById('loginBtn');
     const logoutBtn = document.getElementById('logoutBtn');
     const nameSpan = document.getElementById('loggedInName');
+    const roleSelect = document.getElementById('roleSelect');
     if (isLoggedIn) {
         if (emailInput) emailInput.classList.add('d-none');
         if (loginBtn) loginBtn.classList.add('d-none');
@@ -753,6 +777,7 @@ function updateAuthUI(isLoggedIn) {
             nameSpan.textContent = currentUser?.student_name || '';
             nameSpan.classList.remove('d-none');
         }
+        if (roleSelect) roleSelect.classList.add('d-none');
         toggleOrganizerUI();
     } else {
         if (emailInput) {
@@ -762,6 +787,7 @@ function updateAuthUI(isLoggedIn) {
         if (loginBtn) loginBtn.classList.remove('d-none');
         if (logoutBtn) logoutBtn.classList.add('d-none');
         if (nameSpan) nameSpan.classList.add('d-none');
+        if (roleSelect) roleSelect.classList.remove('d-none');
         toggleOrganizerUI();
     }
 }

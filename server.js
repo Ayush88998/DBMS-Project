@@ -27,6 +27,8 @@ app.use(
           'https://cdn.jsdelivr.net',
           'https://cdnjs.cloudflare.com'
         ],
+        // Allow inline event handlers like onclick="..."
+        scriptSrcAttr: ["'unsafe-inline'"],
         styleSrc: [
           "'self'",
           "'unsafe-inline'",
@@ -35,7 +37,8 @@ app.use(
         ],
         fontSrc: ["'self'", 'https://cdnjs.cloudflare.com', 'https://fonts.gstatic.com', 'data:'],
         imgSrc: ["'self'", 'data:'],
-        connectSrc: ["'self'", 'http://localhost:5000'],
+        // Permit API and CDN sourcemap fetches
+        connectSrc: ["'self'", 'http://localhost:5000', 'https://cdn.jsdelivr.net', 'https://cdnjs.cloudflare.com'],
         objectSrc: ["'none'"]
       }
     },
